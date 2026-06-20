@@ -4,6 +4,7 @@ export type TempStatus = 'normal' | 'warning' | 'danger'
 export type StepResult = 'normal' | 'abnormal' | null
 export type RiskLevel = 'low' | 'medium' | 'high'
 export type HandlingStatus = 'none' | 'contacted' | 'parked' | 'observing'
+export type EndReason = 'recovered' | 'dispatched' | 'manual' | null
 
 export interface StepEvidence {
   photo: string | null
@@ -33,6 +34,7 @@ export interface TimelineEvent {
   label: string
   detail?: string
   temp?: number
+  incidentId?: string
 }
 
 export interface IncidentSummary {
@@ -40,9 +42,14 @@ export interface IncidentSummary {
   startTime: number
   endTime: number
   peakTemp: number
-  steps: { title: string; result: StepResult }[]
+  minTemp: number
+  endReason: EndReason
+  steps: CheckStep[]
+  tempReadings: TempReading[]
+  timeline: TimelineEvent[]
   handling: HandlingStatus
   dispatchReply: string
+  endNote: string
 }
 
 export interface ParkingSpot {
@@ -71,6 +78,7 @@ interface AppState {
   currentTemp: number
   tempHistory: number[]
   tempReadings: TempReading[]
+  incidentStartIdx: number
   tempStatus: TempStatus
   risingCount: number
   isRising: boolean
@@ -78,6 +86,7 @@ interface AppState {
   voiceAlertShown: boolean
   checkCompleted: boolean
   tempRecovered: boolean
+  pendingClose: boolean
   parkingSpots: ParkingSpot[]
   cargoRisk: { level: RiskLevel; suggestion: string }
   overTempStartTime: number | null
@@ -101,7 +110,9 @@ interface AppState {
   setAlertTriggered: (triggered: boolean) => void
   setHandlingStatus: (status: HandlingStatus) => void
   setDispatchReply: (reply: string) => void
-  closeIncident: () => void
+  markPendingClose: () => void
+  cancelPendingClose: () => void
+  closeIncident: (endReason: EndReason, endNote?: string) => void
   resetCheck: () => void
   resetIncident: () => void
 }
@@ -145,7 +156,7 @@ function uid() {
 }
 
 function addTimelineEvent(state: AppState, event: Omit<TimelineEvent, 'id'>): TimelineEvent[] {
-  return [...state.timeline, { ...event, id: uid() }]
+  return [...state.timeline, { ...event, id: uid(), incidentId: state.incidentId || undefined }]
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -153,6 +164,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   currentTemp: -17.2,
   tempHistory: [-17.5, -17.3, -17.2, -17.2, -17.1],
   tempReadings: [],
+  incidentStartIdx: 0,
   tempStatus: 'normal',
   risingCount: 0,
   isRising: false,
@@ -160,6 +172,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   voiceAlertShown: false,
   checkCompleted: false,
   tempRecovered: false,
+  pendingClose: false,
   parkingSpots: initialParkingSpots,
   cargoRisk: { level: 'low', suggestion: '暂无风险' },
   overTempStartTime: null,
@@ -196,31 +209,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const isRising = risingCount >= 3
+    const needsAlert = status !== 'normal' || isRising
 
     let alertTriggered = state.alertTriggered
     let checkTriggeredAt = state.checkTriggeredAt
     let timeline = state.timeline
     let incidentId = state.incidentId
     let incidentActive = state.incidentActive
+    let incidentStartIdx = state.incidentStartIdx
+    let pendingClose = state.pendingClose
 
-    if ((status !== 'normal' || isRising) && !alertTriggered && !state.handlingStatus || state.handlingStatus === 'none') {
-      if (!alertTriggered && !incidentActive) {
-        alertTriggered = true
-        incidentActive = true
-        incidentId = uid()
-        if (!checkTriggeredAt) checkTriggeredAt = now
-        timeline = [...timeline, {
-          id: uid(),
-          time: now,
-          type: 'alert' as const,
-          label: isRising ? '温度持续上升，触发提醒' : status === 'danger' ? '温度超限，触发提醒' : '温度偏高，触发提醒',
-          detail: `当前 ${temp.toFixed(1)}°C`,
-          temp,
-        }]
-      }
+    if (needsAlert && !incidentActive && !state.handlingStatus) {
+      alertTriggered = true
+      incidentActive = true
+      incidentId = uid()
+      incidentStartIdx = readings.length - 1
+      if (!checkTriggeredAt) checkTriggeredAt = now
+      timeline = [...timeline, {
+        id: uid(),
+        time: now,
+        type: 'alert' as const,
+        label: isRising ? '温度持续上升，触发提醒' : status === 'danger' ? '温度超限，触发提醒' : '温度偏高，触发提醒',
+        detail: `当前 ${temp.toFixed(1)}°C`,
+        temp,
+        incidentId,
+      }]
     }
 
-    if (status === 'normal' && !isRising) {
+    if (!needsAlert && !incidentActive) {
       alertTriggered = false
     }
 
@@ -255,9 +271,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const wasNotNormal = state.tempStatus !== 'normal' || state.isRising
     const isNowSafe = temp >= state.task.tempMin && temp <= state.task.tempMax && !isRising
-
     const tempRecovered = isNowSafe && wasNotNormal
-    if (tempRecovered && incidentActive) {
+
+    if (tempRecovered && incidentActive && !pendingClose) {
+      pendingClose = true
       timeline = [...timeline, {
         id: uid(),
         time: now,
@@ -265,19 +282,26 @@ export const useAppStore = create<AppState>((set, get) => ({
         label: '温度恢复安全区',
         detail: `当前 ${temp.toFixed(1)}°C`,
         temp,
+        incidentId: incidentId || undefined,
       }]
+    }
+
+    if (!isNowSafe && pendingClose) {
+      pendingClose = false
     }
 
     set({
       currentTemp: temp,
       tempHistory: history,
       tempReadings: readings,
+      incidentStartIdx,
       tempStatus: status,
       risingCount,
       isRising,
       overTempStartTime,
       cargoRisk: { level: riskLevel, suggestion: riskSuggestion },
       tempRecovered,
+      pendingClose,
       alertTriggered,
       checkTriggeredAt,
       timeline,
@@ -382,29 +406,57 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  closeIncident: () => {
+  markPendingClose: () => {
+    const s = get()
+    if (s.incidentActive && s.isInSafeZone()) {
+      set({ pendingClose: true })
+    }
+  },
+
+  cancelPendingClose: () => set({ pendingClose: false }),
+
+  closeIncident: (endReason: EndReason = 'recovered', endNote = '') => {
     const state = get()
     const now = Date.now()
     const startTime = state.checkTriggeredAt || now
-    const peakTemp = Math.max(...state.tempReadings.map((r) => r.value), state.currentTemp)
+    const startIdx = state.incidentStartIdx
+    const readings = state.tempReadings.slice(startIdx)
+    const values = readings.length > 0 ? readings.map((r) => r.value) : [state.currentTemp]
+    const peakTemp = Math.max(...values)
+    const minTemp = Math.min(...values)
+
+    const stepsSnapshot: CheckStep[] = state.checkSteps.map((s) => ({
+      ...s,
+      evidence: { ...s.evidence },
+    }))
+
+    const timelineSnapshot = state.timeline.filter((e) => !state.incidentId || e.incidentId === state.incidentId)
+    const endTimeline = [...timelineSnapshot, {
+      id: uid(),
+      time: now,
+      type: 'incident_closed' as const,
+      label: '异常已结束',
+      detail: endNote || `峰值 ${peakTemp.toFixed(1)}°C，持续 ${Math.round((now - startTime) / 60000)} 分钟`,
+      temp: state.currentTemp,
+      incidentId: state.incidentId || undefined,
+    }]
+
+    const reasonLabel = endReason === 'recovered' ? '温度自动恢复' : endReason === 'dispatched' ? '调度确认结束' : '司机手动结束'
 
     const summary: IncidentSummary = {
       id: state.incidentId || uid(),
       startTime,
       endTime: now,
       peakTemp,
-      steps: state.checkSteps.map((s) => ({ title: s.title, result: s.result })),
+      minTemp,
+      endReason,
+      steps: stepsSnapshot,
+      tempReadings: readings,
+      timeline: endTimeline,
       handling: state.handlingStatus,
       dispatchReply: state.dispatchReply,
+      endNote: endNote || reasonLabel,
     }
-
-    const timeline = addTimelineEvent(state, {
-      time: now,
-      type: 'incident_closed',
-      label: '异常已结束',
-      detail: `峰值 ${peakTemp.toFixed(1)}°C，持续 ${Math.round((now - startTime) / 60000)} 分钟`,
-      temp: state.currentTemp,
-    })
 
     set({
       incidentHistory: [...state.incidentHistory, summary],
@@ -418,7 +470,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       incidentId: null,
       incidentActive: false,
       tempRecovered: false,
-      timeline,
+      pendingClose: false,
+      incidentStartIdx: state.tempReadings.length,
+      timeline: [],
     })
   },
 
@@ -442,5 +496,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       dispatchReply: '',
       incidentId: null,
       incidentActive: false,
+      pendingClose: false,
     }),
 }))

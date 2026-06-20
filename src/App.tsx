@@ -3,6 +3,7 @@ import Dashboard from '@/pages/Dashboard'
 import Check from '@/pages/Check'
 import Help from '@/pages/Help'
 import TrendDetail from '@/pages/TrendDetail'
+import IncidentReview from '@/pages/IncidentReview'
 
 export default function App() {
   return (
@@ -13,6 +14,7 @@ export default function App() {
           <Route path="/check" element={<Check />} />
           <Route path="/help" element={<Help />} />
           <Route path="/trend" element={<TrendDetail />} />
+          <Route path="/history/:id" element={<IncidentReview />} />
         </Routes>
       </div>
     </Router>

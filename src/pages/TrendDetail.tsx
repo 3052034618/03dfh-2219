@@ -34,11 +34,28 @@ function fmtTime(ts: number) {
 
 export default function TrendDetail() {
   const navigate = useNavigate()
-  const tempReadings = useAppStore((s) => s.tempReadings)
+  const allReadings = useAppStore((s) => s.tempReadings)
+  const incidentStartIdx = useAppStore((s) => s.incidentStartIdx)
+  const incidentId = useAppStore((s) => s.incidentId)
+  const incidentActive = useAppStore((s) => s.incidentActive)
   const task = useAppStore((s) => s.task)
-  const timeline = useAppStore((s) => s.timeline)
+  const allTimeline = useAppStore((s) => s.timeline)
   const currentTemp = useAppStore((s) => s.currentTemp)
   const tempStatus = useAppStore((s) => s.tempStatus)
+
+  const tempReadings = useMemo(() => {
+    if (incidentActive && incidentStartIdx < allReadings.length) {
+      return allReadings.slice(incidentStartIdx)
+    }
+    return allReadings.slice(-Math.min(allReadings.length, 30))
+  }, [allReadings, incidentActive, incidentStartIdx])
+
+  const timeline = useMemo(() => {
+    if (incidentActive && incidentId) {
+      return allTimeline.filter((e) => e.incidentId === incidentId)
+    }
+    return allTimeline
+  }, [allTimeline, incidentActive, incidentId])
 
   const { path, dots, viewBox, safeMinY, safeMaxY } = useMemo(() => {
     if (tempReadings.length < 2) return { path: '', dots: [], viewBox: '0 0 300 120', safeMinY: 60, safeMaxY: 40 }
@@ -68,17 +85,12 @@ export default function TrendDetail() {
     const sMinY = h - ((task.tempMin - minV) / range) * h
     const sMaxY = h - ((task.tempMax - minV) / range) * h
 
-    const tlEvents = timeline.filter((e) => {
-      const minTime = tempReadings[0]?.time || 0
-      const maxTime = tempReadings[tempReadings.length - 1]?.time || 0
-      return e.time >= minTime && e.time <= maxTime
-    })
+    const minTime = tempReadings[0].time
+    const maxTime = tempReadings[tempReadings.length - 1].time
+    const timeRange = maxTime - minTime || 1
 
-    const dots = tlEvents.map((ev) => {
-      const minTime = tempReadings[0].time
-      const maxTime = tempReadings[tempReadings.length - 1].time
-      const timeRange = maxTime - minTime || 1
-      const x = ((ev.time - minTime) / timeRange) * w
+    const dots = timeline.map((ev) => {
+      const x = Math.max(0, Math.min(w, ((ev.time - minTime) / timeRange) * w))
       const y = ev.temp ? h - ((ev.temp - minV) / range) * h : h / 2
       return { x, y, event: ev }
     })
@@ -102,7 +114,9 @@ export default function TrendDetail() {
 
       <div className="px-5 pb-3 shrink-0">
         <h1 className="text-lg font-bold text-white">温度趋势详情</h1>
-        <p className="text-xs text-white/40 mt-1">近30分钟温度走势与关键事件</p>
+        <p className="text-xs text-white/40 mt-1">
+          {incidentActive ? '当前异常过程温度走势' : '近段时间温度走势'}
+        </p>
       </div>
 
       <div className="px-4 pb-4 shrink-0">
@@ -136,7 +150,9 @@ export default function TrendDetail() {
 
       <div className="flex-1 px-4 pb-8">
         {timeline.length === 0 ? (
-          <div className="flex items-center justify-center py-12 text-white/20 text-sm">暂无事件记录</div>
+          <div className="flex items-center justify-center py-12 text-white/20 text-sm">
+            {incidentActive ? '当前异常暂无事件记录' : '暂无历史事件，温度正常监控中'}
+          </div>
         ) : (
           <div className="relative pl-6">
             <div className="absolute left-[9px] top-2 bottom-2 w-px bg-white/10" />

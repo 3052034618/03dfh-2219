@@ -33,7 +33,9 @@ export default function Help() {
   const setHandlingStatus = useAppStore((s) => s.setHandlingStatus)
   const dispatchReply = useAppStore((s) => s.dispatchReply)
   const setDispatchReply = useAppStore((s) => s.setDispatchReply)
-  const resetIncident = useAppStore((s) => s.resetIncident)
+  const markPendingClose = useAppStore((s) => s.markPendingClose)
+  const incidentActive = useAppStore((s) => s.incidentActive)
+  const checkCompleted = useAppStore((s) => s.checkCompleted)
 
   const risk = riskConfig[cargoRisk.level]
   const abnormalSteps = checkSteps.filter((s) => s.result === 'abnormal')
@@ -90,7 +92,9 @@ export default function Help() {
   }
 
   const handleBackToDashboard = () => {
-    if (isInSafe) resetIncident()
+    if (isInSafe && incidentActive && checkCompleted) {
+      markPendingClose()
+    }
     navigate('/')
   }
 
