@@ -12,7 +12,7 @@ export interface CheckStep {
   icon: string
   completed: boolean
   result: StepResult
-  evidence: { type: EvidenceType; preview: string } | null
+  evidence: { type: EvidenceType; url: string; duration?: number } | null
 }
 
 export interface ParkingSpot {
@@ -42,6 +42,7 @@ interface AppState {
   tempHistory: number[]
   tempStatus: TempStatus
   risingCount: number
+  isRising: boolean
   checkSteps: CheckStep[]
   voiceAlertShown: boolean
   checkCompleted: boolean
@@ -52,13 +53,15 @@ interface AppState {
     suggestion: string
   }
   overTempStartTime: number | null
+  alertTriggered: boolean
 
   setTemp: (temp: number) => void
   completeStep: (stepId: number, result: StepResult) => void
-  addEvidence: (stepId: number, type: 'photo' | 'voice', preview: string) => void
+  addEvidence: (stepId: number, type: 'photo' | 'voice', url: string, duration?: number) => void
   setVoiceAlertShown: (shown: boolean) => void
   setCheckCompleted: (completed: boolean) => void
   setTempRecovered: (recovered: boolean) => void
+  setAlertTriggered: (triggered: boolean) => void
   resetCheck: () => void
 }
 
@@ -124,7 +127,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   tempHistory: [-17.5, -17.3, -17.2, -17.2, -17.1],
   tempStatus: 'normal',
   risingCount: 0,
-  checkSteps: initialCheckSteps,
+  isRising: false,
+  checkSteps: initialCheckSteps.map((s) => ({ ...s })),
   voiceAlertShown: false,
   checkCompleted: false,
   tempRecovered: false,
@@ -134,6 +138,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     suggestion: '暂无风险',
   },
   overTempStartTime: null,
+  alertTriggered: false,
 
   setTemp: (temp: number) => {
     const state = get()
@@ -142,9 +147,18 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     let risingCount = state.risingCount
     if (history.length >= 2 && history[history.length - 1] > history[history.length - 2]) {
-      risingCount = Math.min(risingCount + 1, 5)
-    } else {
+      risingCount = Math.min(risingCount + 1, 99)
+    } else if (history.length >= 2 && history[history.length - 1] < history[history.length - 2]) {
       risingCount = 0
+    }
+
+    const isRising = risingCount >= 3
+
+    let alertTriggered = state.alertTriggered
+    if ((status !== 'normal' || isRising) && !alertTriggered) {
+      alertTriggered = true
+    } else if (status === 'normal' && !isRising) {
+      alertTriggered = false
     }
 
     let overTempStartTime = state.overTempStartTime
@@ -157,6 +171,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const overTempDuration = overTempStartTime ? (Date.now() - overTempStartTime) / 60000 : 0
     let riskLevel: RiskLevel = 'low'
     let riskSuggestion = '暂无风险'
+
     if (status === 'danger') {
       if (overTempDuration > 30) {
         riskLevel = 'high'
@@ -168,9 +183,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         riskLevel = 'low'
         riskSuggestion = '温度刚超上限，及时处理可避免损失'
       }
-    } else if (status === 'warning') {
+    } else if (status === 'warning' || isRising) {
       riskLevel = 'low'
-      riskSuggestion = '温度接近上限，请关注变化趋势'
+      riskSuggestion = isRising
+        ? '温度持续上升中，建议尽早检查，避免超温'
+        : '温度接近上限，请关注变化趋势'
     }
 
     set({
@@ -178,9 +195,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       tempHistory: history,
       tempStatus: status,
       risingCount,
+      isRising,
       overTempStartTime,
       cargoRisk: { level: riskLevel, suggestion: riskSuggestion },
-      tempRecovered: status === 'normal' && state.tempStatus !== 'normal',
+      tempRecovered: status === 'normal' && state.tempStatus !== 'normal' && !isRising,
+      alertTriggered,
     })
   },
 
@@ -198,10 +217,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  addEvidence: (stepId: number, type: 'photo' | 'voice', preview: string) => {
+  addEvidence: (stepId: number, type: 'photo' | 'voice', url: string, duration?: number) => {
     set((state) => ({
       checkSteps: state.checkSteps.map((step) =>
-        step.id === stepId ? { ...step, evidence: { type, preview } } : step
+        step.id === stepId ? { ...step, evidence: { type, url, duration } } : step
       ),
     }))
   },
@@ -209,11 +228,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   setVoiceAlertShown: (shown: boolean) => set({ voiceAlertShown: shown }),
   setCheckCompleted: (completed: boolean) => set({ checkCompleted: completed }),
   setTempRecovered: (recovered: boolean) => set({ tempRecovered: recovered }),
+  setAlertTriggered: (triggered: boolean) => set({ alertTriggered: triggered }),
 
   resetCheck: () =>
     set({
       checkSteps: initialCheckSteps.map((s) => ({ ...s })),
       checkCompleted: false,
       voiceAlertShown: false,
+      alertTriggered: false,
     }),
 }))

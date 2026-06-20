@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAppStore } from '@/store/useAppStore'
 import VoiceAlert from '@/components/VoiceAlert'
 import CheckStepCard from '@/components/CheckStepCard'
-import { ArrowLeft, CheckCircle, AlertCircle } from 'lucide-react'
+import { ArrowLeft, CheckCircle, AlertCircle, Phone } from 'lucide-react'
 import { useState } from 'react'
 
 export default function Check() {
@@ -13,21 +13,22 @@ export default function Check() {
   const checkCompleted = useAppStore((s) => s.checkCompleted)
   const voiceAlertShown = useAppStore((s) => s.voiceAlertShown)
   const currentTemp = useAppStore((s) => s.currentTemp)
-  const task = useAppStore((s) => s.task)
   const tempStatus = useAppStore((s) => s.tempStatus)
+  const isRising = useAppStore((s) => s.isRising)
 
   const [showAlert, setShowAlert] = useState(true)
 
   const activeStep = checkSteps.find((s) => !s.completed)
   const completedCount = checkSteps.filter((s) => s.completed).length
-  const hasAbnormal = checkSteps.some((s) => s.result === 'abnormal')
+
+  const tempIsNormal = tempStatus === 'normal' && !isRising
 
   const handleComplete = (stepId: number, result: 'normal' | 'abnormal') => {
     completeStep(stepId, result)
   }
 
-  const handleAddEvidence = (stepId: number, type: 'photo' | 'voice', preview: string) => {
-    addEvidence(stepId, type, preview)
+  const handleAddEvidence = (stepId: number, type: 'photo' | 'voice', url: string, duration?: number) => {
+    addEvidence(stepId, type, url, duration)
   }
 
   return (
@@ -43,9 +44,14 @@ export default function Check() {
           <span className="text-sm">返回</span>
         </button>
         <div className="flex items-center gap-2">
-          <span className={`font-mono text-lg font-bold ${tempStatus === 'danger' ? 'text-danger' : 'text-warn'}`}>
+          <span className={`font-mono text-lg font-bold ${
+            tempStatus === 'danger' ? 'text-danger' : isRising ? 'text-warn' : 'text-warn'
+          }`}>
             {currentTemp.toFixed(1)}°C
           </span>
+          {isRising && (
+            <span className="text-xs text-warn/70">↑</span>
+          )}
         </div>
       </header>
 
@@ -81,23 +87,29 @@ export default function Check() {
       </div>
 
       {checkCompleted && (
-        <div className="px-4 pb-6 animate-slide-up shrink-0">
-          {hasAbnormal || tempStatus === 'danger' ? (
+        <div className="px-4 pb-6 animate-slide-up shrink-0 space-y-2">
+          {tempIsNormal ? (
+            <button
+              onClick={() => navigate('/')}
+              className="w-full flex items-center justify-center gap-2 py-4 rounded-2xl bg-safe text-base font-bold text-sm"
+            >
+              <CheckCircle className="w-5 h-5" />
+              温度已恢复，返回监控
+            </button>
+          ) : (
             <button
               onClick={() => navigate('/help')}
-              className="w-full flex items-center justify-center gap-2 py-4 rounded-2xl bg-danger text-white font-bold text-base"
+              className="w-full flex items-center justify-center gap-2 py-4 rounded-2xl bg-danger text-white font-bold text-base animate-pulse-slow"
             >
               <AlertCircle className="w-5 h-5" />
               温度未回落，联系调度
             </button>
-          ) : (
-            <button
-              onClick={() => navigate('/')}
-              className="w-full flex items-center justify-center gap-2 py-4 rounded-2xl bg-safe text-base font-bold text-base"
-            >
-              <CheckCircle className="w-5 h-5" />
-              检查完毕，返回监控
-            </button>
+          )}
+
+          {!tempIsNormal && (
+            <p className="text-center text-xs text-white/30">
+              三步检查都完成了，但温度还没回安全区，建议联系调度
+            </p>
           )}
         </div>
       )}

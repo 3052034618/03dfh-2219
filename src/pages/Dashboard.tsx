@@ -11,21 +11,23 @@ import { useEffect } from 'react'
 export default function Dashboard() {
   const navigate = useNavigate()
   const tempStatus = useAppStore((s) => s.tempStatus)
+  const isRising = useAppStore((s) => s.isRising)
+  const alertTriggered = useAppStore((s) => s.alertTriggered)
   const checkCompleted = useAppStore((s) => s.checkCompleted)
 
   useTempSimulator()
   useVoiceAlert()
 
+  const shouldAlert = tempStatus !== 'normal' || isRising
+
   useEffect(() => {
-    if (tempStatus === 'danger' || tempStatus === 'warning') {
+    if (alertTriggered && !checkCompleted) {
       const timer = setTimeout(() => {
-        if (!checkCompleted) {
-          navigate('/check')
-        }
-      }, 1500)
+        navigate('/check')
+      }, 1800)
       return () => clearTimeout(timer)
     }
-  }, [tempStatus, navigate, checkCompleted])
+  }, [alertTriggered, navigate, checkCompleted])
 
   return (
     <div className="h-full flex flex-col bg-base overflow-y-auto">
@@ -45,7 +47,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {(tempStatus === 'danger' || tempStatus === 'warning') && (
+      {shouldAlert && (
         <div className="px-4 pb-6 animate-slide-up">
           <button
             onClick={() => navigate('/check')}
@@ -54,12 +56,14 @@ export default function Dashboard() {
               font-bold text-base transition-all duration-300
               ${tempStatus === 'danger'
                 ? 'bg-danger text-white animate-pulse-slow'
-                : 'bg-warn text-base'
+                : isRising
+                  ? 'bg-warn text-base'
+                  : 'bg-warn text-base'
               }
             `}
           >
             <AlertTriangle className="w-5 h-5" />
-            温度异常，立即自查
+            {tempStatus === 'danger' ? '温度超限，立即自查' : isRising ? '温度持续上升，尽快自查' : '温度偏高，立即自查'}
             <ChevronRight className="w-5 h-5" />
           </button>
         </div>

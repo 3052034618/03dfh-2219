@@ -74,20 +74,28 @@ export function useTempSimulator() {
 }
 
 export function useVoiceAlert() {
-  const tempStatus = useAppStore((s) => s.tempStatus)
+  const alertTriggered = useAppStore((s) => s.alertTriggered)
   const voiceAlertShown = useAppStore((s) => s.voiceAlertShown)
   const setVoiceAlertShown = useAppStore((s) => s.setVoiceAlertShown)
-  const prevStatusRef = useRef(tempStatus)
+  const tempStatus = useAppStore((s) => s.tempStatus)
+  const isRising = useAppStore((s) => s.isRising)
+  const prevTriggeredRef = useRef(false)
 
   useEffect(() => {
-    if ((tempStatus === 'danger' || tempStatus === 'warning') && prevStatusRef.current === 'normal' && !voiceAlertShown) {
+    if (alertTriggered && !prevTriggeredRef.current && !voiceAlertShown) {
       setVoiceAlertShown(true)
-      const utterance = new SpeechSynthesisUtterance('车厢温度异常，请立即检查！')
+      const msg = tempStatus === 'danger'
+        ? '车厢温度已超上限，请立即停车检查！'
+        : isRising
+          ? '温度持续上升，请按流程自查。'
+          : '车厢温度异常，请检查。'
+      const utterance = new SpeechSynthesisUtterance(msg)
       utterance.lang = 'zh-CN'
-      utterance.rate = 0.9
-      utterance.pitch = 1.1
+      utterance.rate = 0.95
+      utterance.pitch = 1.05
+      speechSynthesis.cancel()
       speechSynthesis.speak(utterance)
     }
-    prevStatusRef.current = tempStatus
-  }, [tempStatus, voiceAlertShown, setVoiceAlertShown])
+    prevTriggeredRef.current = alertTriggered
+  }, [alertTriggered, voiceAlertShown, setVoiceAlertShown, tempStatus, isRising])
 }
