@@ -3,7 +3,13 @@ import { create } from 'zustand'
 export type TempStatus = 'normal' | 'warning' | 'danger'
 export type StepResult = 'normal' | 'abnormal' | null
 export type RiskLevel = 'low' | 'medium' | 'high'
-export type EvidenceType = 'photo' | 'voice' | null
+export type HandlingStatus = 'none' | 'contacted' | 'parked' | 'observing'
+
+export interface StepEvidence {
+  photo: string | null
+  voice: string | null
+  voiceDuration: number | null
+}
 
 export interface CheckStep {
   id: number
@@ -12,7 +18,12 @@ export interface CheckStep {
   icon: string
   completed: boolean
   result: StepResult
-  evidence: { type: EvidenceType; url: string; duration?: number } | null
+  evidence: StepEvidence
+}
+
+export interface TempReading {
+  time: number
+  value: number
 }
 
 export interface ParkingSpot {
@@ -40,6 +51,7 @@ interface AppState {
   task: VehicleTask
   currentTemp: number
   tempHistory: number[]
+  tempReadings: TempReading[]
   tempStatus: TempStatus
   risingCount: number
   isRising: boolean
@@ -54,15 +66,21 @@ interface AppState {
   }
   overTempStartTime: number | null
   alertTriggered: boolean
+  handlingStatus: HandlingStatus
+  checkTriggeredAt: number | null
 
+  isInSafeZone: () => boolean
   setTemp: (temp: number) => void
   completeStep: (stepId: number, result: StepResult) => void
-  addEvidence: (stepId: number, type: 'photo' | 'voice', url: string, duration?: number) => void
+  addPhotoEvidence: (stepId: number, url: string) => void
+  addVoiceEvidence: (stepId: number, url: string, duration: number) => void
   setVoiceAlertShown: (shown: boolean) => void
   setCheckCompleted: (completed: boolean) => void
   setTempRecovered: (recovered: boolean) => void
   setAlertTriggered: (triggered: boolean) => void
+  setHandlingStatus: (status: HandlingStatus) => void
   resetCheck: () => void
+  resetIncident: () => void
 }
 
 const initialTask: VehicleTask = {
@@ -79,34 +97,12 @@ const initialTask: VehicleTask = {
   dispatchPhone: '400-8888-5678',
 }
 
+const emptyEvidence: StepEvidence = { photo: null, voice: null, voiceDuration: null }
+
 const initialCheckSteps: CheckStep[] = [
-  {
-    id: 1,
-    title: '确认车门关严',
-    description: '检查车厢门是否完全关闭，密封条是否完好',
-    icon: 'door',
-    completed: false,
-    result: null,
-    evidence: null,
-  },
-  {
-    id: 2,
-    title: '查看制冷机',
-    description: '确认制冷机组运行状态，是否有报警指示灯',
-    icon: 'machine',
-    completed: false,
-    result: null,
-    evidence: null,
-  },
-  {
-    id: 3,
-    title: '检查回风口',
-    description: '查看回风口是否被货物遮挡，气流是否通畅',
-    icon: 'vent',
-    completed: false,
-    result: null,
-    evidence: null,
-  },
+  { id: 1, title: '确认车门关严', description: '检查车厢门是否完全关闭，密封条是否完好', icon: 'door', completed: false, result: null, evidence: { ...emptyEvidence } },
+  { id: 2, title: '查看制冷机', description: '确认制冷机组运行状态，是否有报警指示灯', icon: 'machine', completed: false, result: null, evidence: { ...emptyEvidence } },
+  { id: 3, title: '检查回风口', description: '查看回风口是否被货物遮挡，气流是否通畅', icon: 'vent', completed: false, result: null, evidence: { ...emptyEvidence } },
 ]
 
 const initialParkingSpots: ParkingSpot[] = [
@@ -125,24 +121,35 @@ export const useAppStore = create<AppState>((set, get) => ({
   task: initialTask,
   currentTemp: -17.2,
   tempHistory: [-17.5, -17.3, -17.2, -17.2, -17.1],
+  tempReadings: [],
   tempStatus: 'normal',
   risingCount: 0,
   isRising: false,
-  checkSteps: initialCheckSteps.map((s) => ({ ...s })),
+  checkSteps: initialCheckSteps.map((s) => ({ ...s, evidence: { ...emptyEvidence } })),
   voiceAlertShown: false,
   checkCompleted: false,
   tempRecovered: false,
   parkingSpots: initialParkingSpots,
-  cargoRisk: {
-    level: 'low',
-    suggestion: '暂无风险',
-  },
+  cargoRisk: { level: 'low', suggestion: '暂无风险' },
   overTempStartTime: null,
   alertTriggered: false,
+  handlingStatus: 'none',
+  checkTriggeredAt: null,
+
+  isInSafeZone: () => {
+    const s = get()
+    return s.currentTemp >= s.task.tempMin && s.currentTemp <= s.task.tempMax && !s.isRising
+  },
 
   setTemp: (temp: number) => {
     const state = get()
+    const now = Date.now()
     const history = [...state.tempHistory, temp].slice(-10)
+
+    const thirtyMinAgo = now - 30 * 60 * 1000
+    const readings = [...state.tempReadings, { time: now, value: temp }]
+      .filter((r) => r.time > thirtyMinAgo)
+
     const status = getTempStatus(temp, state.task)
 
     let risingCount = state.risingCount
@@ -155,20 +162,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     const isRising = risingCount >= 3
 
     let alertTriggered = state.alertTriggered
-    if ((status !== 'normal' || isRising) && !alertTriggered) {
+    let checkTriggeredAt = state.checkTriggeredAt
+    const handlingActive = state.handlingStatus !== 'none'
+
+    if ((status !== 'normal' || isRising) && !alertTriggered && !handlingActive) {
       alertTriggered = true
+      if (!checkTriggeredAt) checkTriggeredAt = now
     } else if (status === 'normal' && !isRising) {
       alertTriggered = false
     }
 
     let overTempStartTime = state.overTempStartTime
     if (status === 'danger' && !overTempStartTime) {
-      overTempStartTime = Date.now()
-    } else if (status === 'normal') {
+      overTempStartTime = now
+    } else if (status === 'normal' && !isRising) {
       overTempStartTime = null
     }
 
-    const overTempDuration = overTempStartTime ? (Date.now() - overTempStartTime) / 60000 : 0
+    const overTempDuration = overTempStartTime ? (now - overTempStartTime) / 60000 : 0
     let riskLevel: RiskLevel = 'low'
     let riskSuggestion = '暂无风险'
 
@@ -190,16 +201,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         : '温度接近上限，请关注变化趋势'
     }
 
+    const wasNotNormal = state.tempStatus !== 'normal' || state.isRising
+    const isNowSafe = temp >= state.task.tempMin && temp <= state.task.tempMax && !isRising
+
     set({
       currentTemp: temp,
       tempHistory: history,
+      tempReadings: readings,
       tempStatus: status,
       risingCount,
       isRising,
       overTempStartTime,
       cargoRisk: { level: riskLevel, suggestion: riskSuggestion },
-      tempRecovered: status === 'normal' && state.tempStatus !== 'normal' && !isRising,
+      tempRecovered: isNowSafe && wasNotNormal,
       alertTriggered,
+      checkTriggeredAt,
     })
   },
 
@@ -209,7 +225,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         step.id === stepId ? { ...step, completed: true, result } : step
       ),
     }))
-
     const state = get()
     const allCompleted = state.checkSteps.every((s) => s.id === stepId ? true : s.completed)
     if (allCompleted) {
@@ -217,10 +232,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  addEvidence: (stepId: number, type: 'photo' | 'voice', url: string, duration?: number) => {
+  addPhotoEvidence: (stepId: number, url: string) => {
     set((state) => ({
       checkSteps: state.checkSteps.map((step) =>
-        step.id === stepId ? { ...step, evidence: { type, url, duration } } : step
+        step.id === stepId
+          ? { ...step, evidence: { ...step.evidence, photo: url } }
+          : step
+      ),
+    }))
+  },
+
+  addVoiceEvidence: (stepId: number, url: string, duration: number) => {
+    set((state) => ({
+      checkSteps: state.checkSteps.map((step) =>
+        step.id === stepId
+          ? { ...step, evidence: { ...step.evidence, voice: url, voiceDuration: duration } }
+          : step
       ),
     }))
   },
@@ -229,12 +256,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCheckCompleted: (completed: boolean) => set({ checkCompleted: completed }),
   setTempRecovered: (recovered: boolean) => set({ tempRecovered: recovered }),
   setAlertTriggered: (triggered: boolean) => set({ alertTriggered: triggered }),
+  setHandlingStatus: (status: HandlingStatus) => set({ handlingStatus: status }),
 
   resetCheck: () =>
     set({
-      checkSteps: initialCheckSteps.map((s) => ({ ...s })),
+      checkSteps: initialCheckSteps.map((s) => ({ ...s, evidence: { ...emptyEvidence } })),
       checkCompleted: false,
       voiceAlertShown: false,
       alertTriggered: false,
+      checkTriggeredAt: null,
+    }),
+
+  resetIncident: () =>
+    set({
+      handlingStatus: 'none',
+      alertTriggered: false,
+      voiceAlertShown: false,
+      checkTriggeredAt: null,
+      checkCompleted: false,
+      checkSteps: initialCheckSteps.map((s) => ({ ...s, evidence: { ...emptyEvidence } })),
     }),
 }))

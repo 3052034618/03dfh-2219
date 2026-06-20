@@ -1,27 +1,22 @@
 import { useNavigate } from 'react-router-dom'
-import { useAppStore, type RiskLevel } from '@/store/useAppStore'
+import { useAppStore, type HandlingStatus, type RiskLevel } from '@/store/useAppStore'
 import {
-  ArrowLeft,
-  Phone,
-  MapPin,
-  Navigation,
-  AlertTriangle,
-  ShieldCheck,
-  ArrowRight,
-  Thermometer,
-  ClipboardList,
-  ImageIcon,
-  MicIcon,
-  Check,
-  X,
-  FileText,
+  ArrowLeft, Phone, MapPin, Navigation, AlertTriangle, ShieldCheck,
+  ArrowRight, CheckCircle, Eye, Radio, Car, FileText,
 } from 'lucide-react'
+import { useMemo } from 'react'
 
 const riskConfig: Record<RiskLevel, { color: string; bgColor: string; label: string }> = {
   low: { color: 'text-safe', bgColor: 'bg-safe', label: '低风险' },
   medium: { color: 'text-warn', bgColor: 'bg-warn', label: '中风险' },
   high: { color: 'text-danger', bgColor: 'bg-danger', label: '高风险' },
 }
+
+const handlingOptions: { value: HandlingStatus; label: string; icon: typeof Phone; color: string }[] = [
+  { value: 'contacted', label: '已联系调度', icon: Phone, color: 'bg-safe/20 text-safe border-safe/30' },
+  { value: 'parked', label: '已停车检查', icon: Car, color: 'bg-info/20 text-info border-info/30' },
+  { value: 'observing', label: '继续观察', icon: Eye, color: 'bg-warn/20 text-warn border-warn/30' },
+]
 
 export default function Help() {
   const navigate = useNavigate()
@@ -32,46 +27,68 @@ export default function Help() {
   const tempStatus = useAppStore((s) => s.tempStatus)
   const isRising = useAppStore((s) => s.isRising)
   const checkSteps = useAppStore((s) => s.checkSteps)
+  const handlingStatus = useAppStore((s) => s.handlingStatus)
+  const setHandlingStatus = useAppStore((s) => s.setHandlingStatus)
+  const resetIncident = useAppStore((s) => s.resetIncident)
 
   const risk = riskConfig[cargoRisk.level]
   const abnormalSteps = checkSteps.filter((s) => s.result === 'abnormal')
-  const normalSteps = checkSteps.filter((s) => s.result === 'normal')
-  const photoCount = checkSteps.filter((s) => s.evidence?.type === 'photo').length
-  const voiceCount = checkSteps.filter((s) => s.evidence?.type === 'voice').length
   const nearestSpot = parkingSpots[0]
-  const tempIsNormal = tempStatus === 'normal' && !isRising
-  const hasEvidence = photoCount > 0 || voiceCount > 0
-  const riskTextColor = risk.color
+  const isInSafe = currentTemp >= task.tempMin && currentTemp <= task.tempMax && !isRising
 
-  const tempLabel =
-    tempStatus === 'danger' ? '已超限' : isRising ? '持续上升' : '偏高'
+  const callScript = useMemo(() => {
+    const parts: string[] = []
+    parts.push(`车次 ${task.vehicleId}，车牌 ${task.licensePlate}，`)
+    parts.push(`${task.origin} → ${task.destination}，货品：${task.cargoType}。`)
+    parts.push(`当前厢温 ${currentTemp.toFixed(1)}°C，要求 ${task.tempMin}°C ~ ${task.tempMax}°C，`)
+    if (tempStatus === 'danger') parts.push('已超限。')
+    else if (isRising) parts.push('持续上升中。')
+    else parts.push('偏高。')
+
+    const results = checkSteps.map((s) => {
+      let r = `${s.title}：${s.result === 'abnormal' ? '异常' : '正常'}`
+      if (s.evidence.photo) r += '（有照片）'
+      if (s.evidence.voice) r += '（有语音备注）'
+      return r
+    })
+    parts.push(`三步自查——${results.join('；')}。`)
+
+    if (abnormalSteps.length > 0) {
+      parts.push(`异常项：${abnormalSteps.map((s) => s.title).join('、')}。`)
+    }
+
+    parts.push(`最近停车点：${nearestSpot.name}，${nearestSpot.distance}km，${nearestSpot.direction}。`)
+    return parts.join('')
+  }, [task, currentTemp, tempStatus, isRising, checkSteps, abnormalSteps, nearestSpot])
+
+  const handleSelectHandling = (status: HandlingStatus) => {
+    setHandlingStatus(status)
+  }
+
+  const handleBackToDashboard = () => {
+    if (isInSafe) resetIncident()
+    navigate('/')
+  }
 
   return (
     <div className="h-full flex flex-col bg-base overflow-y-auto">
       <header className="flex items-center justify-between px-5 pt-5 pb-3 shrink-0">
-        <button
-          onClick={() => navigate('/check')}
-          className="flex items-center gap-1 text-white/60 hover:text-white/80 transition-colors"
-        >
+        <button onClick={() => navigate('/check')} className="flex items-center gap-1 text-white/60 hover:text-white/80 transition-colors">
           <ArrowLeft className="w-5 h-5" />
           <span className="text-sm">返回</span>
         </button>
         <div className="flex items-center gap-2">
-          <span
-            className={`font-mono text-lg font-bold ${
-              tempStatus === 'danger' ? 'text-danger' : 'text-warn'
-            }`}
-          >
+          <span className={`font-mono text-lg font-bold ${tempStatus === 'danger' ? 'text-danger' : 'text-warn'}`}>
             {currentTemp.toFixed(1)}°C
           </span>
           {isRising && <span className="text-xs text-warn/70">↑</span>}
         </div>
       </header>
 
-      <div className="px-5 pb-4 shrink-0">
+      <div className="px-5 pb-3 shrink-0">
         <h1 className="text-lg font-bold text-white">求助与建议</h1>
         <p className="text-xs text-white/40 mt-1">
-          {tempIsNormal ? '温度已恢复正常' : '温度未回落，建议联系调度'}
+          {isInSafe ? '温度已回到安全区' : '温度未回落，建议联系调度'}
         </p>
       </div>
 
@@ -79,86 +96,9 @@ export default function Help() {
         <section className="rounded-2xl bg-danger/10 border border-danger/20 p-4 animate-slide-up">
           <div className="flex items-center gap-2 mb-3">
             <FileText className="w-5 h-5 text-danger" />
-            <h2 className="text-base font-bold text-white">通话要点</h2>
-            <span className="ml-auto text-xs text-danger/70">打电话前先看一眼</span>
+            <h2 className="text-base font-bold text-white">通话稿</h2>
           </div>
-
-          <div className="space-y-3 text-sm">
-            <div className="flex items-start gap-2">
-              <Thermometer className="w-4 h-4 text-danger shrink-0 mt-0.5" />
-              <div className="flex flex-wrap items-baseline gap-2">
-                <span className="text-white/60">当前温度</span>
-                <span className="font-bold text-white">{currentTemp.toFixed(1)}°C</span>
-                <span className="text-white/40 text-xs">
-                  要求 {task.tempMin}°C ~ {task.tempMax}°C
-                </span>
-                <span className={`text-xs ${tempStatus === 'danger' ? 'text-danger' : 'text-warn'}`}>
-                  {tempLabel}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-2">
-              <ClipboardList className="w-4 h-4 text-info shrink-0 mt-0.5" />
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-white/60">自查结果</span>
-                {normalSteps.length > 0 && (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-safe/15 text-safe text-xs">
-                    <Check className="w-3 h-3" />
-                    {normalSteps.length} 项正常
-                  </span>
-                )}
-                {abnormalSteps.length > 0 && (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-danger/15 text-danger text-xs">
-                    <X className="w-3 h-3" />
-                    {abnormalSteps.length} 项异常
-                  </span>
-                )}
-                {abnormalSteps.length > 0 && (
-                  <span className="text-white/40 text-xs w-full mt-0.5">
-                    异常项：{abnormalSteps.map((s) => s.title).join('、')}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {hasEvidence && (
-              <div className="flex items-start gap-2">
-                <ImageIcon className="w-4 h-4 text-info shrink-0 mt-0.5" />
-                <div className="flex items-center gap-1.5">
-                  <span className="text-white/60">证据</span>
-                  {photoCount > 0 && (
-                    <span className="text-info text-xs">{photoCount} 张照片</span>
-                  )}
-                  {photoCount > 0 && voiceCount > 0 && (
-                    <span className="text-white/20 text-xs">/</span>
-                  )}
-                  {voiceCount > 0 && (
-                    <span className="text-info text-xs">{voiceCount} 段语音</span>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-start gap-2">
-              <MapPin className="w-4 h-4 text-warn shrink-0 mt-0.5" />
-              <div className="flex items-baseline gap-2">
-                <span className="text-white/60">最近停车点</span>
-                <span className="text-warn font-medium">{nearestSpot.name}</span>
-                <span className="text-white/40 text-xs">
-                  {nearestSpot.distance}km，{nearestSpot.direction}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-2">
-              <ShieldCheck className={`w-4 h-4 shrink-0 mt-0.5 ${riskTextColor}`} />
-              <div className="flex items-center gap-2">
-                <span className="text-white/60">货品风险</span>
-                <span className={`font-bold ${riskTextColor}`}>{risk.label}</span>
-              </div>
-            </div>
-          </div>
+          <p className="text-sm text-white/80 leading-relaxed">{callScript}</p>
         </section>
 
         <section className="rounded-2xl bg-surface border border-white/5 p-4 animate-slide-up" style={{ animationDelay: '0.05s' }}>
@@ -171,20 +111,12 @@ export default function Help() {
               <p className="text-sm text-white/80">{task.dispatchName}</p>
               <p className="text-xs text-white/40">{task.dispatchId}</p>
             </div>
-            <a
-              href={`tel:${task.dispatchPhone}`}
-              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-safe text-base font-bold text-sm"
-            >
-              <Phone className="w-4 h-4" />
-              一键拨打
+            <a href={`tel:${task.dispatchPhone}`}
+              className="flex items-center gap-2 px-5 py-3 rounded-xl bg-safe text-base font-bold text-sm">
+              <Phone className="w-4 h-4" />一键拨打
             </a>
           </div>
           <p className="text-xs text-white/40">{task.dispatchPhone}</p>
-          {abnormalSteps.length > 0 && (
-            <div className="mt-2 px-3 py-2 rounded-lg bg-danger/10 text-xs text-danger">
-              自查发现异常项，请在通话中说明
-            </div>
-          )}
         </section>
 
         <section className="rounded-2xl bg-surface border border-white/5 p-4 animate-slide-up" style={{ animationDelay: '0.1s' }}>
@@ -194,10 +126,7 @@ export default function Help() {
           </div>
           <div className="space-y-2">
             {parkingSpots.map((spot, i) => (
-              <div
-                key={i}
-                className="flex items-center justify-between p-3 rounded-xl bg-white/5 hover:bg-white/8 transition-colors"
-              >
+              <div key={i} className="flex items-center justify-between p-3 rounded-xl bg-white/5">
                 <div className="flex items-center gap-3">
                   <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-info/10">
                     <Navigation className="w-4 h-4 text-info" />
@@ -218,36 +147,49 @@ export default function Help() {
 
         <section className="rounded-2xl bg-surface border border-white/5 p-4 animate-slide-up" style={{ animationDelay: '0.15s' }}>
           <div className="flex items-center gap-2 mb-3">
-            <AlertTriangle className={`w-5 h-5 ${riskTextColor}`} />
+            <AlertTriangle className={`w-5 h-5 ${risk.color}`} />
             <h2 className="text-base font-bold text-white">货品风险</h2>
           </div>
           <div className="mb-3">
             <div className="flex items-center gap-2 mb-1">
               <div className={`w-2 h-2 rounded-full ${risk.bgColor}`} />
-              <span className={`text-sm font-bold ${riskTextColor}`}>{risk.label}</span>
+              <span className={`text-sm font-bold ${risk.color}`}>{risk.label}</span>
             </div>
             <div className="h-2 rounded-full bg-white/5 overflow-hidden">
-              <div
-                className={`h-full rounded-full ${risk.bgColor} transition-all duration-1000`}
-                style={{
-                  width: cargoRisk.level === 'high' ? '90%' : cargoRisk.level === 'medium' ? '60%' : '30%',
-                }}
-              />
+              <div className={`h-full rounded-full ${risk.bgColor} transition-all duration-1000`}
+                style={{ width: cargoRisk.level === 'high' ? '90%' : cargoRisk.level === 'medium' ? '60%' : '30%' }} />
             </div>
           </div>
           <p className="text-xs text-white/60 leading-relaxed">{cargoRisk.suggestion}</p>
-          <div className="mt-3 flex items-center gap-1 text-xs text-info">
-            <ShieldCheck className="w-3 h-3" />
-            <span>货品：{task.cargoType}</span>
-            <span className="text-white/20 mx-1">|</span>
-            <span>要求：{task.tempMin}°C ~ {task.tempMax}°C</span>
+        </section>
+
+        <section className="rounded-2xl bg-surface border border-white/5 p-4 animate-slide-up" style={{ animationDelay: '0.2s' }}>
+          <div className="flex items-center gap-2 mb-3">
+            <Radio className="w-5 h-5 text-info" />
+            <h2 className="text-base font-bold text-white">处置记录</h2>
+          </div>
+          <p className="text-xs text-white/40 mb-3">选择当前处置状态，避免同一异常反复提醒</p>
+          <div className="space-y-2">
+            {handlingOptions.map((opt) => (
+              <button
+                key={opt.value}
+                onClick={() => handleSelectHandling(opt.value)}
+                className={`w-full flex items-center gap-3 p-3 rounded-xl border transition-all duration-200 ${
+                  handlingStatus === opt.value
+                    ? opt.color + ' border-current'
+                    : 'bg-white/5 border-white/5 text-white/50'
+                }`}
+              >
+                <opt.icon className="w-4 h-4" />
+                <span className="text-sm font-medium">{opt.label}</span>
+                {handlingStatus === opt.value && <CheckCircle className="w-4 h-4 ml-auto" />}
+              </button>
+            ))}
           </div>
         </section>
 
-        <button
-          onClick={() => navigate('/')}
-          className="w-full flex items-center justify-center gap-2 py-4 rounded-2xl bg-surface border border-white/5 text-white/60 font-medium text-sm hover:bg-surface-light transition-colors"
-        >
+        <button onClick={handleBackToDashboard}
+          className="w-full flex items-center justify-center gap-2 py-4 rounded-2xl bg-surface border border-white/5 text-white/60 font-medium text-sm hover:bg-surface-light transition-colors">
           返回仪表盘
           <ArrowRight className="w-4 h-4" />
         </button>
